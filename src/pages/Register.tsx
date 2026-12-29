@@ -1,8 +1,23 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
-import { Eye, EyeOff, AlertCircle, ArrowRight, UserPlus, Mail, Lock, User } from "lucide-react";
+import { trackEvent } from "@/lib/analytics";
+import { Eye, EyeOff, AlertCircle, ArrowRight, UserPlus, Mail, Lock, User, RefreshCw, CheckCircle2 } from "lucide-react";
+
+function formatAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("failed to fetch") || lower.includes("networkerror") || lower.includes("load failed")) {
+    return "Cannot reach the authentication server right now. Please check your internet connection or verify that the Supabase project is active.";
+  }
+  if (lower.includes("already registered") || lower.includes("unique constraint")) {
+    return "An account with this email already exists. Please log in instead.";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Too many signup attempts right now. Please wait a minute and try again.";
+  }
+  return message;
+}
 
 export default function Register() {
   const [, setLocation] = useLocation();
@@ -18,10 +33,27 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [verificationSent, setVerificationSent] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendFeedback, setResendFeedback] = useState("");
 
-  // If already logged in, redirect to dashboard
+  // Safely redirect if already logged in (via effect, not during render)
+  useEffect(() => {
+    if (user) {
+      setLocation("/dashboard");
+    }
+  }, [user, setLocation]);
+
+  // Countdown timer for resend verification button
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
   if (user) {
-    setLocation("/dashboard");
     return null;
   }
 
@@ -73,11 +105,7 @@ export default function Register() {
       });
 
       if (error) {
-        if (error.message.toLowerCase().includes("already registered") || error.message.toLowerCase().includes("unique constraint")) {
-          setErrorMessage("An account with this email already exists. Please log in instead.");
-        } else {
-          setErrorMessage(error.message);
-        }
+        setErrorMessage(formatAuthError(error.message));
         setLoading(false);
         return;
       }
@@ -97,22 +125,62 @@ export default function Register() {
         } catch {
           // Trigger will take care of it if table exists
         }
+        trackEvent("user_signup", {
+          user_id: data.user?.id || null,
+          user_name: trimmedName,
+          page_path: "/register",
+        });
         setLocation("/dashboard");
       } else if (data.user) {
-        // If Supabase does not return identities or user already exists without error
+        // If Supabase does not return identities, user already exists
         if (data.user.identities && data.user.identities.length === 0) {
           setErrorMessage("An account with this email already exists. Please log in instead.");
           setLoading(false);
           return;
         }
 
+        trackEvent("user_signup", {
+          user_id: data.user.id,
+          user_name: trimmedName,
+          page_path: "/register",
+        });
+
         // Email confirmation is required by Supabase
         setVerificationSent(true);
+        setResendCooldown(60);
       }
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : "Registration failed. Please try again.");
+      const rawMsg = err instanceof Error ? err.message : "Registration failed. Please try again.";
+      setErrorMessage(formatAuthError(rawMsg));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (resending || resendCooldown > 0 || !email.trim()) return;
+    setResending(true);
+    setResendFeedback("");
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: email.trim().toLowerCase(),
+        options: {
+          emailRedirectTo: `${window.location.origin}/dashboard`,
+        },
+      });
+      if (error) {
+        setResendFeedback(formatAuthError(error.message));
+      } else {
+        setResendFeedback("Verification email resent! Please check your inbox and spam folder.");
+        setResendCooldown(60);
+      }
+    } catch (err: unknown) {
+      setResendFeedback(
+        formatAuthError(err instanceof Error ? err.message : "Unable to resend email right now.")
+      );
+    } finally {
+      setResending(false);
     }
   };
 
@@ -137,6 +205,14 @@ export default function Register() {
                 <li>Be sure to check your spam/junk folder if you do not see it in a few minutes.</li>
               </ul>
             </div>
+
+            {resendFeedback && (
+              <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-xs text-left">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                <span>{resendFeedback}</span>
+              </div>
+            )}
+
             <div className="pt-2 flex flex-col gap-2.5">
               <Link
                 href="/login"
@@ -146,8 +222,22 @@ export default function Register() {
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={resending || resendCooldown > 0}
+                className="w-full py-2.5 rounded-xl font-semibold text-xs bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 disabled:opacity-50 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${resending ? "animate-spin" : ""}`} />
+                {resending
+                  ? "Resending email..."
+                  : resendCooldown > 0
+                  ? `Resend email in ${resendCooldown}s`
+                  : "Resend Verification Email"}
+              </button>
+              <button
+                type="button"
                 onClick={() => setVerificationSent(false)}
-                className="text-xs text-slate-400 hover:text-slate-300 underline"
+                className="text-xs text-slate-400 hover:text-slate-300 underline cursor-pointer"
               >
                 Change registration details
               </button>

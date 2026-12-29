@@ -61,6 +61,12 @@ export default function Dashboard() {
     }
   }, [profile]);
 
+  useEffect(() => {
+    if (!authLoading && !user) {
+      setLocation("/login");
+    }
+  }, [authLoading, user, setLocation]);
+
   // Auth protection
   if (authLoading) {
     return (
@@ -77,7 +83,6 @@ export default function Dashboard() {
   }
 
   if (!user) {
-    setLocation("/login");
     return null;
   }
 
