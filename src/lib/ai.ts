@@ -22,6 +22,7 @@ const clientInFlight = new Map<string, Promise<AIResponse>>();
 
 function makeLessonCacheKey(params: GenerateLessonParams): string {
   return [
+    "v2-eli5",
     params.topic.trim().toLowerCase(),
     params.interest.trim().toLowerCase(),
     (params.educationLevel || "High School").trim().toLowerCase(),

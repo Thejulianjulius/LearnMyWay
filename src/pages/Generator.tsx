@@ -36,7 +36,7 @@ export default function Generator() {
   const [topic, setTopic] = useState("");
   const [academicSubject, setAcademicSubject] = useState("");
   const [lesson, setLesson] = useState("");
-  const [activeModel, setActiveModel] = useState("Llama 3.3 70B");
+  const [activeModel, setActiveModel] = useState("GPT OSS 20B");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -196,7 +196,7 @@ export default function Generator() {
         {
           role: "assistant",
           content:
-            "Understood! I am ready to answer any questions, provide hints, explain simpler analogies, or quiz you on this lesson.",
+            "Got it! Ask me anything and I will answer in 1 to 3 super short, simple sentences that even a 5-year-old can understand.",
         },
         ...newMessages,
       ];

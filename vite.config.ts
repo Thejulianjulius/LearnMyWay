@@ -133,18 +133,23 @@ function groqDevServerPlugin(env: Record<string, string>): Plugin {
                 const timeout = setTimeout(() => controller.abort(), 16000);
 
                 try {
+                  const requestBody: Record<string, unknown> = {
+                    model: modelName,
+                    messages: groqMessages,
+                    temperature: 0.7,
+                    max_tokens: maxTokens,
+                  };
+                  if (modelName.startsWith("openai/gpt-oss")) {
+                    requestBody.reasoning_effort = "low";
+                  }
+
                   const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
                       Authorization: `Bearer ${apiKey}`,
                     },
-                    body: JSON.stringify({
-                      model: modelName,
-                      messages: groqMessages,
-                      temperature: 0.7,
-                      max_tokens: maxTokens,
-                    }),
+                    body: JSON.stringify(requestBody),
                     signal: controller.signal,
                   });
 
@@ -153,7 +158,11 @@ function groqDevServerPlugin(env: Record<string, string>): Plugin {
                   if (response.ok) {
                     const data = await response.json();
                     const rawContent = data.choices?.[0]?.message?.content || "";
-                    const content = rawContent.replace(/\*\*/g, "").replace(/^###?\s+/gm, "").trim();
+                    const content = rawContent
+                      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+                      .replace(/\*\*/g, "")
+                      .replace(/^###?\s+/gm, "")
+                      .trim();
                     if (content) {
                       return { content, model: modelName };
                     }
@@ -197,6 +206,7 @@ function groqDevServerPlugin(env: Record<string, string>): Plugin {
               }
 
               const cacheKey = [
+                "v2-eli5",
                 String(topic).trim().toLowerCase(),
                 String(interest).trim().toLowerCase(),
                 String(educationLevel).trim().toLowerCase(),
@@ -223,11 +233,11 @@ function groqDevServerPlugin(env: Record<string, string>): Plugin {
                 { role: "system", content: systemPrompt },
                 {
                   role: "user",
-                  content: `Teach me about "${topic.trim()}" through a short, engaging story tailored to ${interest.trim()}. Do not use any asterisks (**) or section headers.`,
+                  content: `Explain "${topic.trim()}" using a fun ${interest.trim()} example. Make it stupidly simple and super short (4 to 6 tiny sentences) so even a 5-year-old understands right away. Use zero big words and zero asterisks (**).`,
                 },
               ];
 
-              const promise = executePool(groqMessages, 550);
+              const promise = executePool(groqMessages, 700);
               devInFlight.set(cacheKey, promise);
 
               try {
@@ -252,7 +262,7 @@ function groqDevServerPlugin(env: Record<string, string>): Plugin {
                 content: String(m.content || "").slice(0, 1200),
               }));
               const groqMessages = [{ role: "system", content: systemPrompt }, ...sanitizedHistory];
-              const result = await executePool(groqMessages, 300);
+              const result = await executePool(groqMessages, 400);
               res.statusCode = 200;
               res.setHeader("Content-Type", "application/json");
               res.end(JSON.stringify({ ...result, mode }));

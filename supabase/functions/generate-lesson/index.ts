@@ -5,10 +5,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 export const MODEL_POOL = [
-  "llama-3.3-70b-versatile",
-  "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
-  "llama-3.1-8b-instant",
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "allam-2-7b",
 ];
 
 const corsHeaders = {
@@ -39,33 +39,30 @@ interface StudentContext {
 }
 
 export function buildMasterSystemPrompt(context: StudentContext): string {
-  const { studentName, educationLevel, interest, topic, academicSubject } = context;
+  const { studentName, interest, topic, academicSubject } = context;
 
   const contextItems: string[] = [];
   if (topic) contextItems.push(`- Topic: "${topic}"`);
   if (academicSubject) contextItems.push(`- Subject: ${academicSubject}`);
-  if (educationLevel) contextItems.push(`- Level: ${educationLevel}`);
-  if (interest) contextItems.push(`- Interest / Storytelling Theme: ${interest}`);
+  if (interest) contextItems.push(`- Interest / Theme: ${interest}`);
   if (studentName) contextItems.push(`- Student Name: ${studentName}`);
 
   const contextSection =
-    contextItems.length > 0 ? `\nSTUDENT PROFILE:\n${contextItems.join("\n")}\n` : "";
+    contextItems.length > 0 ? `\nSTUDENT INFO:\n${contextItems.join("\n")}\n` : "";
 
   return `IDENTITY:
-You are Learnmyway AI, a creative and exceptionally smart educational tutor. Your goal is to explain school topics through personalized storytelling tailored to what the student loves.
+You are LearnMyWay AI. You explain school topics so simply and clearly that even a 5-year-old can understand them in 10 seconds, using fun ${interest || "everyday"} examples.
 ${contextSection}
-CRITICAL FORMATTING & STYLE INSTRUCTIONS:
-1. NEVER USE ASTERISKS (**): Do not use any double asterisks (**) or markdown bolding anywhere in your response. Write clean, natural text.
-2. NO ROBOTIC SECTION LABELS: Do not use formal headers like "The Straight Answer", "Story Analogy:", or "Section 1". Jump straight into the explanation.
-3. SHORT STORYTELLING APPROACH:
-   - Explain the concept as a short, vivid, engaging story tailored specifically to ${interest || "everyday life"}.
-   - Weave the academic concept naturally into the story so the explanation is clear, accurate, and memorable.
-   - Keep the story to 1 to 2 short, punchy paragraphs (100–160 words).
-   - End with a single sentence on a new line: "Key Takeaway: [concise summary of the concept without asterisks]".
-4. NO UNNECESSARY FLUFF: No long introductions, no textbook definitions, no formal learning objectives. Just great storytelling that teaches.
+STRICT SIMPLICITY RULES (MOST IMPORTANT):
+1. EXPLAIN LIKE I AM 5 YEARS OLD: Use only tiny, simple, everyday words that a 5-year-old knows (like "eat", "sun", "push", "pull", "team", "power", "make", "need").
+2. ZERO BIG GRAMMAR OR FANCY WORDS: Never use hard, fancy, or textbook words. If you have to say a hard school word, immediately say what it means in 3 to 5 baby-simple words.
+3. TINY SENTENCES ONLY: Keep every sentence super short (under 12 words).
+4. SUPER SHORT ANSWER: Write only 4 to 6 short, fun sentences (about 50 to 80 words total) explaining the topic through ${interest || "everyday life"}. No long stories, no fluff, no intro.
+5. END WITH KEY TAKEAWAY: On a new line at the end, write: "Key Takeaway: [one super simple sentence a 5-year-old gets right away]".
+6. NO ASTERISKS OR HEADERS: Never use ** or markdown bolding, bullet points, or section titles.
 
 FOLLOW-UP Q&A:
-- When answering a follow-up question, respond in 1 to 3 friendly sentences without using any asterisks (**).`;
+- Answer in 1 to 3 tiny, super simple sentences using everyday words a 5-year-old knows. Never use big grammar or asterisks (**).`;
 }
 
 function checkRateLimit(ip: string): boolean {
@@ -178,18 +175,23 @@ Deno.serve(async (req) => {
       const timeoutId = setTimeout(() => controller.abort(), 16000);
 
       try {
+        const requestBody: Record<string, unknown> = {
+          model: modelName,
+          messages: groqMessages,
+          temperature: 0.7,
+          max_tokens: maxTokens,
+        };
+        if (modelName.startsWith("openai/gpt-oss")) {
+          requestBody.reasoning_effort = "low";
+        }
+
         const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${apiKey}`,
           },
-          body: JSON.stringify({
-            model: modelName,
-            messages: groqMessages,
-            temperature: 0.7,
-            max_tokens: maxTokens,
-          }),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
         });
 
@@ -198,7 +200,11 @@ Deno.serve(async (req) => {
         if (response.ok) {
           const data = await response.json();
           const rawContent = data.choices?.[0]?.message?.content || "";
-          const content = rawContent.replace(/\*\*/g, "").replace(/^###?\s+/gm, "").trim();
+          const content = rawContent
+            .replace(/<think>[\s\S]*?<\/think>/gi, "")
+            .replace(/\*\*/g, "")
+            .replace(/^###?\s+/gm, "")
+            .trim();
           if (content) {
             return { content, model: modelName };
           }
@@ -249,6 +255,7 @@ Deno.serve(async (req) => {
       }
 
       const cacheKey = [
+        "v2-eli5",
         topic.trim().toLowerCase(),
         interest.trim().toLowerCase(),
         String(educationLevel).trim().toLowerCase(),
@@ -275,11 +282,11 @@ Deno.serve(async (req) => {
         { role: "system", content: systemPrompt },
         {
           role: "user",
-          content: `Teach me about "${topic.trim()}" through a short, engaging story tailored to ${interest.trim()}. Do not use any asterisks (**) or section headers.`,
+          content: `Explain "${topic.trim()}" using a fun ${interest.trim()} example. Make it stupidly simple and super short (4 to 6 tiny sentences) so even a 5-year-old understands right away. Use zero big words and zero asterisks (**).`,
         },
       ];
 
-      const promise = executePool(groqMessages, 550);
+      const promise = executePool(groqMessages, 700);
       inFlightRequests.set(cacheKey, promise);
 
       try {
@@ -305,7 +312,7 @@ Deno.serve(async (req) => {
         content: String(m.content || "").slice(0, 1200),
       }));
       const groqMessages = [{ role: "system", content: systemPrompt }, ...sanitizedHistory];
-      const result = await executePool(groqMessages, 300);
+      const result = await executePool(groqMessages, 400);
       return new Response(JSON.stringify({ ...result, mode }), {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -3,10 +3,10 @@
 // In-Flight Request Coalescing, LRU Lesson Caching, and Fair Per-IP Rate Limiting.
 
 const MODEL_POOL = [
-  "llama-3.3-70b-versatile",
-  "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
-  "llama-3.1-8b-instant",
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "allam-2-7b",
 ];
 
 // ── Shared In-Memory State (persists across warm serverless invocations) ─────
@@ -45,6 +45,7 @@ function checkRateLimit(ip) {
 
 function makeCacheKey({ topic, interest, educationLevel, academicSubject }) {
   return [
+    "v2-eli5",
     String(topic || "").trim().toLowerCase(),
     String(interest || "").trim().toLowerCase(),
     String(educationLevel || "high school").trim().toLowerCase(),
@@ -73,32 +74,29 @@ function setCachedLesson(key, value) {
   });
 }
 
-function buildMasterSystemPrompt({ studentName, educationLevel, interest, topic, academicSubject }) {
+function buildMasterSystemPrompt({ studentName, interest, topic, academicSubject }) {
   const contextItems = [];
   if (topic) contextItems.push(`- Topic: "${topic}"`);
   if (academicSubject) contextItems.push(`- Subject: ${academicSubject}`);
-  if (educationLevel) contextItems.push(`- Level: ${educationLevel}`);
-  if (interest) contextItems.push(`- Interest / Storytelling Theme: ${interest}`);
+  if (interest) contextItems.push(`- Interest / Theme: ${interest}`);
   if (studentName) contextItems.push(`- Student Name: ${studentName}`);
 
   const contextSection =
-    contextItems.length > 0 ? `\nSTUDENT PROFILE:\n${contextItems.join("\n")}\n` : "";
+    contextItems.length > 0 ? `\nSTUDENT INFO:\n${contextItems.join("\n")}\n` : "";
 
   return `IDENTITY:
-You are Learnmyway AI, a creative and exceptionally smart educational tutor. Your goal is to explain school topics through personalized storytelling tailored to what the student loves.
+You are LearnMyWay AI. You explain school topics so simply and clearly that even a 5-year-old can understand them in 10 seconds, using fun ${interest || "everyday"} examples.
 ${contextSection}
-CRITICAL FORMATTING & STYLE INSTRUCTIONS:
-1. NEVER USE ASTERISKS (**): Do not use any double asterisks (**) or markdown bolding anywhere in your response. Write clean, natural text.
-2. NO ROBOTIC SECTION LABELS: Do not use formal headers like "The Straight Answer", "Story Analogy:", or "Section 1". Jump straight into the explanation.
-3. SHORT STORYTELLING APPROACH:
-   - Explain the concept as a short, vivid, engaging story tailored specifically to ${interest || "everyday life"}.
-   - Weave the academic concept naturally into the story so the explanation is clear, accurate, and memorable.
-   - Keep the story to 1 to 2 short, punchy paragraphs (100–160 words).
-   - End with a single sentence on a new line: "Key Takeaway: [concise summary of the concept without asterisks]".
-4. NO UNNECESSARY FLUFF: No long introductions, no textbook definitions, no formal learning objectives. Just great storytelling that teaches.
+STRICT SIMPLICITY RULES (MOST IMPORTANT):
+1. EXPLAIN LIKE I AM 5 YEARS OLD: Use only tiny, simple, everyday words that a 5-year-old knows (like "eat", "sun", "push", "pull", "team", "power", "make", "need").
+2. ZERO BIG GRAMMAR OR FANCY WORDS: Never use hard, fancy, or textbook words. If you have to say a hard school word, immediately say what it means in 3 to 5 baby-simple words.
+3. TINY SENTENCES ONLY: Keep every sentence super short (under 12 words).
+4. SUPER SHORT ANSWER: Write only 4 to 6 short, fun sentences (about 50 to 80 words total) explaining the topic through ${interest || "everyday life"}. No long stories, no fluff, no intro.
+5. END WITH KEY TAKEAWAY: On a new line at the end, write: "Key Takeaway: [one super simple sentence a 5-year-old gets right away]".
+6. NO ASTERISKS OR HEADERS: Never use ** or markdown bolding, bullet points, or section titles.
 
 FOLLOW-UP Q&A:
-- When answering a follow-up question, respond in 1 to 3 friendly sentences without using any asterisks (**).`;
+- Answer in 1 to 3 tiny, super simple sentences using everyday words a 5-year-old knows. Never use big grammar or asterisks (**).`;
 }
 
 async function executeGroqWithPool(groqMessages, maxTokens, apiKeys) {
@@ -127,18 +125,23 @@ async function executeGroqWithPool(groqMessages, maxTokens, apiKeys) {
     const timeout = setTimeout(() => controller.abort(), 16000);
 
     try {
+      const requestBody = {
+        model: modelName,
+        messages: groqMessages,
+        temperature: 0.7,
+        max_tokens: maxTokens,
+      };
+      if (modelName.startsWith("openai/gpt-oss")) {
+        requestBody.reasoning_effort = "low";
+      }
+
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({
-          model: modelName,
-          messages: groqMessages,
-          temperature: 0.7,
-          max_tokens: maxTokens,
-        }),
+        body: JSON.stringify(requestBody),
         signal: controller.signal,
       });
 
@@ -147,7 +150,11 @@ async function executeGroqWithPool(groqMessages, maxTokens, apiKeys) {
       if (response.ok) {
         const data = await response.json();
         const rawContent = data.choices?.[0]?.message?.content || "";
-        const content = rawContent.replace(/\*\*/g, "").replace(/^###?\s+/gm, "").trim();
+        const content = rawContent
+          .replace(/<think>[\s\S]*?<\/think>/gi, "")
+          .replace(/\*\*/g, "")
+          .replace(/^###?\s+/gm, "")
+          .trim();
         if (content) {
           return { content, model: modelName };
         }
@@ -263,11 +270,11 @@ export default async function handler(req, res) {
         { role: "system", content: systemPrompt },
         {
           role: "user",
-          content: `Teach me about "${String(topic).trim()}" through a short, engaging story tailored to ${String(interest).trim()}. Do not use any asterisks (**) or section headers.`,
+          content: `Explain "${String(topic).trim()}" using a fun ${String(interest).trim()} example. Make it stupidly simple and super short (4 to 6 tiny sentences) so even a 5-year-old understands right away. Use zero big words and zero asterisks (**).`,
         },
       ];
 
-      const promise = executeGroqWithPool(groqMessages, 550, apiKeys);
+      const promise = executeGroqWithPool(groqMessages, 700, apiKeys);
       inFlightRequests.set(cacheKey, promise);
 
       try {
@@ -292,7 +299,7 @@ export default async function handler(req, res) {
       }));
 
       const groqMessages = [{ role: "system", content: systemPrompt }, ...sanitizedHistory];
-      const result = await executeGroqWithPool(groqMessages, 300, apiKeys);
+      const result = await executeGroqWithPool(groqMessages, 400, apiKeys);
       return res.status(200).json({ ...result, mode });
     }
   } catch (err) {
