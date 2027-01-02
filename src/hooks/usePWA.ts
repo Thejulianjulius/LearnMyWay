@@ -70,8 +70,18 @@ function notifyListeners() {
 }
 
 if (typeof window !== "undefined") {
-  // Register /sw.js immediately so the PWA is always installable in dev and prod
+  // Register /sw.js immediately and silently auto-apply any new deployments
   if ("serviceWorker" in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForUpdate = false;
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController && !reloadingForUpdate) {
+        reloadingForUpdate = true;
+        window.location.reload();
+      }
+    });
+
     navigator.serviceWorker
       .getRegistrations()
       .then((regs) => {
@@ -87,18 +97,23 @@ if (typeof window !== "undefined") {
       .register("/sw.js", { scope: "/" })
       .then((reg) => {
         if (reg.waiting) {
-          globalWaitingWorker = reg.waiting;
-          notifyListeners();
+          reg.waiting.postMessage({ type: "SKIP_WAITING" });
         }
         reg.addEventListener("updatefound", () => {
           const newWorker = reg.installing;
           if (!newWorker) return;
           newWorker.addEventListener("statechange", () => {
             if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-              globalWaitingWorker = newWorker;
-              notifyListeners();
+              newWorker.postMessage({ type: "SKIP_WAITING" });
             }
           });
+        });
+
+        // Silently check for updates whenever the user reopens the app / returns to tab
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            reg.update().catch(() => {});
+          }
         });
       })
       .catch(() => {});
@@ -125,8 +140,7 @@ if (typeof window !== "undefined") {
   document.addEventListener("vite-pwa:update-found", (e: Event) => {
     const sw = (e as CustomEvent<{ waiting: ServiceWorker }>).detail?.waiting;
     if (sw) {
-      globalWaitingWorker = sw;
-      notifyListeners();
+      sw.postMessage({ type: "SKIP_WAITING" });
     }
   });
 }

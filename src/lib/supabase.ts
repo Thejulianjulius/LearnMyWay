@@ -12,6 +12,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: true,
+    storage: typeof window !== "undefined" ? window.localStorage : undefined,
   },
 });
 
@@ -111,15 +112,6 @@ export async function saveStudentLesson(params: {
         writeLocalSavedLessons(userId, [newEntry, ...filteredLocal]);
       }
     } catch {}
-
-    // 3. Also store recent 20 lessons in Supabase Auth user_metadata as a cloud fallback
-    try {
-      await supabase.auth.updateUser({
-        data: {
-          saved_lessons_backup: updatedLocal.slice(0, 20),
-        },
-      });
-    } catch {}
   }
 
   return newEntry;
@@ -207,15 +199,30 @@ export async function deleteStudentSavedLesson(
     try {
       await supabase.from("saved_lessons").delete().eq("id", lessonToDelete.id);
     } catch {}
-
-    try {
-      await supabase.auth.updateUser({
-        data: {
-          saved_lessons_backup: remainingUser.slice(0, 20),
-        },
-      });
-    } catch {}
   }
+}
+
+/**
+ * One-time cleanup for accounts that previously stored `saved_lessons_backup` in
+ * Auth user_metadata (which bloated the JWT access token and could cause random logouts).
+ * Preserves all lessons in LocalStorage first, then removes the bloated JWT field.
+ */
+export async function cleanupLegacyMetadataLessons(user: User): Promise<void> {
+  const legacy = user.user_metadata?.saved_lessons_backup;
+  if (!legacy) return;
+  try {
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      const existing = readLocalSavedLessons(user.id);
+      const mergedMap = new Map<string, SavedLesson>();
+      for (const item of [...existing, ...(legacy as SavedLesson[])]) {
+        if (!item?.topic || !item?.lesson) continue;
+        const key = `${item.topic.trim().toLowerCase()}|${(item.interest || "").trim().toLowerCase()}`;
+        if (!mergedMap.has(key)) mergedMap.set(key, item);
+      }
+      writeLocalSavedLessons(user.id, Array.from(mergedMap.values()));
+    }
+    await supabase.auth.updateUser({ data: { saved_lessons_backup: null } });
+  } catch {}
 }
 
 const PENDING_SAVE_KEY = "learnmyway_pending_save_lesson_v1";

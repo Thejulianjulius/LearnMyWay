@@ -3,7 +3,6 @@ import { Switch, Route, useLocation } from "wouter";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { Navbar } from "@/components/Navbar";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
-import { UpdatePrompt } from "@/components/UpdatePrompt";
 import { WhatsAppChannelModal } from "@/components/WhatsAppChannelModal";
 import { trackEvent } from "@/lib/analytics";
 import Generator from "@/pages/Generator";
@@ -54,7 +53,6 @@ function App() {
         <MobileBottomNav />
         <WhatsAppChannelModal />
         <Toaster />
-        <UpdatePrompt />
       </div>
     </AuthProvider>
   );

@@ -1,6 +1,11 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import type { User, Session } from "@supabase/supabase-js";
-import { supabase, flushPendingLessonForUser, type Profile } from "@/lib/supabase";
+import {
+  supabase,
+  flushPendingLessonForUser,
+  cleanupLegacyMetadataLessons,
+  type Profile,
+} from "@/lib/supabase";
 
 interface AuthContextType {
   user: User | null;
@@ -134,15 +139,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
 
+    const runPostAuthTasks = (authUser: User) => {
+      // Defer async Supabase work outside the onAuthStateChange lock so token refresh never deadlocks
+      setTimeout(() => {
+        if (!mounted) return;
+        cleanupLegacyMetadataLessons(authUser).catch(() => {});
+        flushPendingLessonForUser(authUser).catch(() => {});
+        fetchProfile(authUser.id, authUser).finally(() => {
+          if (mounted) setLoading(false);
+        });
+      }, 0);
+    };
+
     supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
       if (!mounted) return;
       setSession(initialSession);
       setUser(initialSession?.user ?? null);
       if (initialSession?.user) {
-        flushPendingLessonForUser(initialSession.user).catch(() => {});
-        fetchProfile(initialSession.user.id, initialSession.user).finally(() => {
-          if (mounted) setLoading(false);
-        });
+        runPostAuthTasks(initialSession.user);
       } else {
         setLoading(false);
       }
@@ -150,24 +164,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
       if (!mounted) return;
-      setSession(currentSession);
-      setUser(currentSession?.user ?? null);
 
-      if (currentSession?.user) {
-        await flushPendingLessonForUser(currentSession.user).catch(() => {});
-        await fetchProfile(currentSession.user.id, currentSession.user);
-      } else {
+      if (event === "SIGNED_OUT") {
+        setSession(null);
+        setUser(null);
         setProfile(null);
+        setLoading(false);
+        return;
       }
 
-      setLoading(false);
+      if (currentSession?.user) {
+        setSession(currentSession);
+        setUser(currentSession.user);
+        runPostAuthTasks(currentSession.user);
+      } else if (event === "INITIAL_SESSION") {
+        setLoading(false);
+      }
     });
+
+    // Keep mobile/PWA sessions alive when the user unlocks their phone or switches back to the app
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        supabase.auth.startAutoRefresh();
+      } else if (document.visibilityState === "hidden") {
+        supabase.auth.stopAutoRefresh();
+      }
+    };
+
+    if (typeof document !== "undefined") {
+      supabase.auth.startAutoRefresh();
+      document.addEventListener("visibilitychange", handleVisibilityOrOnline);
+      window.addEventListener("online", handleVisibilityOrOnline);
+    }
 
     return () => {
       mounted = false;
       subscription.unsubscribe();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityOrOnline);
+        window.removeEventListener("online", handleVisibilityOrOnline);
+      }
     };
   }, [fetchProfile]);
 

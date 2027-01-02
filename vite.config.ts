@@ -289,7 +289,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       groqDevServerPlugin(env),
       VitePWA({
-        registerType: "prompt",
+        registerType: "autoUpdate",
         // ── Manifest ──────────────────────────────────────────────────────────
         manifest: {
           name: "LearnMyWay",
@@ -394,9 +394,10 @@ export default defineConfig(({ mode }) => {
             },
           ],
 
-          // Allow the waiting SW to skip waiting when instructed by our UpdatePrompt
-          skipWaiting: false,
+          // Automatically activate new versions silently for all users (no manual Update click needed)
+          skipWaiting: true,
           clientsClaim: true,
+          cleanupOutdatedCaches: true,
         },
 
         // Use public/sw.js and public/manifest.webmanifest in local dev
