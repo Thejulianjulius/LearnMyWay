@@ -16,14 +16,25 @@ export function WhatsAppChannelModal() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    // Show popup shortly after entering the site if not already dismissed in this tab session
-    const seenInSession = sessionStorage.getItem(SESSION_DISMISSED_KEY);
-    if (!seenInSession) {
-      const timer = setTimeout(() => {
+    // Wait until after the visitor generates their first lesson so we never
+    // interrupt them before they experience the app.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const handleLessonGenerated = () => {
+      try {
+        if (sessionStorage.getItem(SESSION_DISMISSED_KEY)) return;
+      } catch {}
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
         setOpen(true);
-      }, 600);
-      return () => clearTimeout(timer);
-    }
+      }, 3000);
+    };
+
+    window.addEventListener("learnmyway:lesson-generated", handleLessonGenerated);
+    return () => {
+      window.removeEventListener("learnmyway:lesson-generated", handleLessonGenerated);
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   const handleClose = () => {
@@ -86,7 +97,7 @@ export function WhatsAppChannelModal() {
               <button
                 type="button"
                 onClick={handleClose}
-                className="absolute top-4 right-4 p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="absolute top-4 right-4 z-20 p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 aria-label="Close popup"
               >
                 <X className="w-5 h-5" />

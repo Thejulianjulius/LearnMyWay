@@ -217,3 +217,42 @@ export async function deleteStudentSavedLesson(
     } catch {}
   }
 }
+
+const PENDING_SAVE_KEY = "learnmyway_pending_save_lesson_v1";
+
+export interface PendingLesson {
+  interest: string;
+  topic: string;
+  lesson: string;
+}
+
+/**
+ * Stores a lesson temporarily when a guest clicks "Save" so it is automatically
+ * saved to their account the moment they finish signing up or logging in.
+ */
+export function setPendingLessonToSave(pending: PendingLesson): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(PENDING_SAVE_KEY, JSON.stringify(pending));
+  } catch {}
+}
+
+export async function flushPendingLessonForUser(user: User): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = sessionStorage.getItem(PENDING_SAVE_KEY);
+    if (!raw) return false;
+    sessionStorage.removeItem(PENDING_SAVE_KEY);
+    const pending = JSON.parse(raw) as Partial<PendingLesson>;
+    if (pending.topic && pending.lesson && pending.interest) {
+      await saveStudentLesson({
+        user,
+        interest: pending.interest,
+        topic: pending.topic,
+        lesson: pending.lesson,
+      });
+      return true;
+    }
+  } catch {}
+  return false;
+}

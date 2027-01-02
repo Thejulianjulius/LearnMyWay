@@ -26,9 +26,7 @@ export default function Register() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -59,20 +57,14 @@ export default function Register() {
 
   const validate = (): string | null => {
     if (!fullName.trim() || fullName.trim().length < 2) {
-      return "Please enter your full name (at least 2 characters).";
+      return "Please enter your name (at least 2 characters).";
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email.trim() || !emailRegex.test(email.trim())) {
       return "Please enter a valid email address.";
     }
-    if (password.length < 8) {
-      return "Password must be at least 8 characters long.";
-    }
-    if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-      return "Password must contain both letters and numbers for security.";
-    }
-    if (password !== confirmPassword) {
-      return "Passwords do not match.";
+    if (password.length < 6) {
+      return "Password must be at least 6 characters long.";
     }
     return null;
   };
@@ -249,9 +241,9 @@ export default function Register() {
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-violet-500/20 border border-violet-500/30 text-violet-300 mb-3">
                 <UserPlus className="w-6 h-6" />
               </div>
-              <h1 className="text-2xl md:text-3xl font-extrabold text-white">Create Student Account</h1>
+              <h1 className="text-2xl md:text-3xl font-extrabold text-white">Create Free Account</h1>
               <p className="text-slate-400 text-sm mt-1">
-                Join LearnMyWay to track and save your personalized learning journeys
+                Takes 10 seconds — unlock unlimited lessons & save them forever
               </p>
             </div>
 
@@ -311,7 +303,7 @@ export default function Register() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="At least 8 chars with letters & numbers"
+                    placeholder="At least 6 characters"
                     className="w-full bg-white/5 border border-white/15 rounded-xl pl-10 pr-10 py-2.5 text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/60 focus:border-violet-400 transition-all"
                   />
                   <button
@@ -322,32 +314,7 @@ export default function Register() {
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Min. 8 characters, letters and numbers.</p>
-              </div>
-
-              {/* Confirm Password */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                  Confirm Password
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                  <input
-                    type={showConfirmPassword ? "text" : "password"}
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter your password"
-                    className="w-full bg-white/5 border border-white/15 rounded-xl pl-10 pr-10 py-2.5 text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/60 focus:border-violet-400 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
-                  >
-                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                <p className="text-[11px] text-slate-500 mt-1">Minimum 6 characters.</p>
               </div>
 
               {/* Submit Button */}

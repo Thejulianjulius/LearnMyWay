@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import type { User, Session } from "@supabase/supabase-js";
-import { supabase, type Profile } from "@/lib/supabase";
+import { supabase, flushPendingLessonForUser, type Profile } from "@/lib/supabase";
 
 interface AuthContextType {
   user: User | null;
@@ -139,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(initialSession);
       setUser(initialSession?.user ?? null);
       if (initialSession?.user) {
+        flushPendingLessonForUser(initialSession.user).catch(() => {});
         fetchProfile(initialSession.user.id, initialSession.user).finally(() => {
           if (mounted) setLoading(false);
         });
@@ -155,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(currentSession?.user ?? null);
 
       if (currentSession?.user) {
+        await flushPendingLessonForUser(currentSession.user).catch(() => {});
         await fetchProfile(currentSession.user.id, currentSession.user);
       } else {
         setProfile(null);

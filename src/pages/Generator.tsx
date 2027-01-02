@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { saveStudentLesson } from "@/lib/supabase";
+import { saveStudentLesson, setPendingLessonToSave } from "@/lib/supabase";
 import { generateLessonAI, askFollowUpQuestionAI } from "@/lib/ai";
 import { formatModelDisplayName } from "@/lib/prompt";
 import { trackEvent } from "@/lib/analytics";
@@ -22,7 +23,33 @@ import {
   Lightbulb,
   Shuffle,
   Sparkles,
+  Lock,
+  X,
+  UserPlus,
+  CheckCircle2,
+  ArrowRight,
 } from "lucide-react";
+
+const MAX_FREE_GUEST_LESSONS = 2;
+const GUEST_LESSONS_KEY = "learnmyway_guest_lessons_used_v1";
+
+function readGuestLessonsUsed(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const val = Number(localStorage.getItem(GUEST_LESSONS_KEY) || "0");
+    return Number.isFinite(val) && val >= 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function incrementGuestLessonsUsed(): number {
+  const next = readGuestLessonsUsed() + 1;
+  try {
+    localStorage.setItem(GUEST_LESSONS_KEY, String(next));
+  } catch {}
+  return next;
+}
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -44,6 +71,11 @@ export default function Generator() {
   const [isSaved, setIsSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+
+  // Guest free-lesson limit & signup prompt modal
+  const [guestLessonsUsed, setGuestLessonsUsed] = useState<number>(readGuestLessonsUsed);
+  const [signupModalReason, setSignupModalReason] = useState<"limit" | "save" | null>(null);
+  const guestLessonsLeft = Math.max(0, MAX_FREE_GUEST_LESSONS - guestLessonsUsed);
 
   // Follow-up Q&A state
   const [followUpMessages, setFollowUpMessages] = useState<ChatMessage[]>([]);
@@ -76,6 +108,16 @@ export default function Generator() {
       setSelectedInterest(profile.learning_interests[0]);
     }
   }, [profile, selectedInterest]);
+
+  // Allow Escape key to dismiss signup prompt modal
+  useEffect(() => {
+    if (!signupModalReason) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSignupModalReason(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [signupModalReason]);
 
   // Stop speech synthesis on unmount or when generating a new lesson
   useEffect(() => {
@@ -136,6 +178,14 @@ export default function Generator() {
 
   async function generateLesson() {
     if (!canGenerate) return;
+
+    // Gate guests after their free trial lessons so they create a free account
+    if (!user && readGuestLessonsUsed() >= MAX_FREE_GUEST_LESSONS) {
+      setGuestLessonsUsed(readGuestLessonsUsed());
+      setSignupModalReason("limit");
+      return;
+    }
+
     stopSpeaking();
     setLoading(true);
     setLesson("");
@@ -158,6 +208,17 @@ export default function Generator() {
       if (response.model) {
         setActiveModel(formatModelDisplayName(response.model));
       }
+
+      if (!user) {
+        const updatedCount = incrementGuestLessonsUsed();
+        setGuestLessonsUsed(updatedCount);
+      }
+
+      // Notify WhatsApp popup that the user has experienced their first lesson
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("learnmyway:lesson-generated"));
+      }
+
       trackEvent("lesson_generated", {
         user_id: user?.id || null,
         user_name:
@@ -236,10 +297,22 @@ export default function Generator() {
 
   async function handleSaveLesson() {
     if (!lesson || !selectedInterest || !topic.trim()) return;
+    const interestLabel =
+      INTERESTS.find((i) => i.id === selectedInterest)?.label ?? selectedInterest;
+
+    // Require a free student account to save lessons — and preserve this lesson so it saves automatically on signup
+    if (!user) {
+      setPendingLessonToSave({
+        interest: interestLabel,
+        topic: topic.trim(),
+        lesson,
+      });
+      setSignupModalReason("save");
+      return;
+    }
+
     setSavingLesson(true);
     try {
-      const interestLabel =
-        INTERESTS.find((i) => i.id === selectedInterest)?.label ?? selectedInterest;
       await saveStudentLesson({
         user,
         interest: interestLabel,
@@ -249,9 +322,9 @@ export default function Generator() {
 
       setIsSaved(true);
       trackEvent("lesson_saved", {
-        user_id: user?.id || null,
+        user_id: user.id,
         user_name:
-          profile?.full_name || user?.user_metadata?.full_name || user?.email?.split("@")[0] || null,
+          profile?.full_name || user.user_metadata?.full_name || user.email?.split("@")[0] || null,
         topic: topic.trim(),
         interest: interestLabel,
       });
@@ -444,13 +517,39 @@ export default function Generator() {
               <span className="flex items-center justify-center gap-2">
                 <Sparkles className="w-4 h-4" />
                 <span>
-                  {activeInterestObj
+                  {!user && guestLessonsLeft === 0
+                    ? "Sign Up Free to Unlock Unlimited Lessons"
+                    : activeInterestObj
                     ? `Explain with ${activeInterestObj.label} ${activeInterestObj.emoji}`
                     : "Generate My Lesson"}
                 </span>
               </span>
             )}
           </button>
+
+          {/* Guest Trial Counter */}
+          {!user && (
+            <div className="flex items-center justify-between text-xs px-1 -mt-3">
+              <span className="text-slate-400">
+                {guestLessonsLeft > 0 ? (
+                  <>
+                    <span className="text-violet-300 font-semibold">{guestLessonsLeft}</span> free guest{" "}
+                    {guestLessonsLeft === 1 ? "lesson" : "lessons"} left
+                  </>
+                ) : (
+                  <span className="text-amber-300 font-medium">
+                    Free guest lessons used — create a free account to continue
+                  </span>
+                )}
+              </span>
+              <Link
+                href="/register"
+                className="text-violet-300 hover:text-violet-200 font-semibold underline"
+              >
+                Sign up free for unlimited →
+              </Link>
+            </div>
+          )}
 
           {/* Error Banner */}
           {error && (
@@ -743,6 +842,98 @@ export default function Generator() {
           Powered by Groq AI • {activeModel}
         </p>
       </div>
+
+      {/* Friendly Signup Gate Modal (triggered on 3rd guest lesson or when guest clicks Save) */}
+      {signupModalReason &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create a free LearnMyWay account"
+          >
+            <div
+              className="absolute inset-0 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
+              onClick={() => setSignupModalReason(null)}
+            />
+            <div className="relative w-full max-w-md rounded-3xl bg-slate-900 border border-violet-500/40 p-6 sm:p-7 shadow-2xl shadow-violet-950/70 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-72 h-40 rounded-full bg-gradient-to-b from-violet-500/30 via-indigo-500/15 to-transparent blur-2xl"
+              />
+              <button
+                type="button"
+                onClick={() => setSignupModalReason(null)}
+                className="absolute top-4 right-4 z-20 p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              <div className="relative text-center space-y-3 mb-5">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-500 flex items-center justify-center mx-auto shadow-lg shadow-violet-500/30">
+                  {signupModalReason === "save" ? (
+                    <Bookmark className="w-8 h-8 text-white" />
+                  ) : (
+                    <Lock className="w-8 h-8 text-white" />
+                  )}
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/30 text-violet-300 text-[11px] font-bold uppercase tracking-wider">
+                  <span>100% Free Forever</span>
+                </div>
+
+                <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+                  {signupModalReason === "save"
+                    ? "Save This Lesson to Your Library"
+                    : "Unlock Unlimited Lessons Free"}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-sm mx-auto">
+                  {signupModalReason === "save"
+                    ? "Create a free account in 10 seconds and we'll automatically save this lesson to your personal Student Dashboard."
+                    : "You've used your 2 free guest lessons! Create a free account in 10 seconds to keep learning without limits."}
+                </p>
+              </div>
+
+              <div className="space-y-2 mb-6 bg-white/5 border border-white/10 rounded-2xl p-4 text-xs sm:text-sm text-slate-200">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Unlimited simple lessons on any school topic</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Save & revisit your favorite stories anytime</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Remembers your favorite vibe & education level</span>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <Link
+                  href="/register"
+                  onClick={() => setSignupModalReason(null)}
+                  className="w-full py-3.5 px-4 rounded-2xl font-bold text-sm bg-gradient-to-r from-violet-500 to-indigo-500 hover:from-violet-400 hover:to-indigo-400 text-white shadow-lg shadow-violet-500/30 hover:shadow-violet-500/50 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Create Free Account (10s)</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+
+                <Link
+                  href="/login"
+                  onClick={() => setSignupModalReason(null)}
+                  className="w-full py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors flex items-center justify-center cursor-pointer"
+                >
+                  Already have an account? Log in
+                </Link>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
